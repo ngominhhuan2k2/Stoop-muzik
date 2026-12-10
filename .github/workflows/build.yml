@@ -31,7 +31,11 @@ jobs:
         with:
           channel: stable
           cache: true
-
+      - name: Nâng Gradle lên 9.3.1
+        run: |
+          F="${{ env.DIR }}/android/gradle/wrapper/gradle-wrapper.properties"
+          sed -i 's/gradle-[0-9.]*-bin.zip/gradle-9.3.1-bin.zip/' "$F"
+          grep distributionUrl "$F"
       - name: pub get
         working-directory: ${{ env.DIR }}
         run: flutter pub get
