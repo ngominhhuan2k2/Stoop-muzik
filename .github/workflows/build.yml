@@ -35,7 +35,10 @@ jobs:
         run: |
           F="${{ env.DIR }}/android/gradle/wrapper/gradle-wrapper.properties"
           sed -i 's/gradle-[0-9.]*-bin.zip/gradle-9.3.1-bin.zip/' "$F"
-          grep distributionUrl "$F"
+          grep distributionUrl "$F"          
+          S="${{ env.DIR }}/android/settings.gradle"
+          sed -i 's/"com.android.application" version "[0-9.]*"/"com.android.application" version "9.1.1"/' "$S"
+          grep "com.android.application" "$S"
       - name: pub get
         working-directory: ${{ env.DIR }}
         run: flutter pub get
