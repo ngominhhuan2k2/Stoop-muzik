@@ -22,14 +22,27 @@ jobs:
           channel: stable
           cache: true
 
-      - run: flutter --version
-      - run: flutter pub get
+      - name: Tìm thư mục project
+        id: proj
+        run: |
+          P=$(find . -name pubspec.yaml -not -path '*/.*' -not -path '*/node_modules/*' | head -1)
+          if [ -z "$P" ]; then
+            echo "::error::Không có pubspec.yaml trong repo. Hãy up lại toàn bộ code."
+            ls -R | head -50
+            exit 1
+          fi
+          echo "dir=$(dirname "$P")" >> "$GITHUB_OUTPUT"
+
+      - name: pub get
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter pub get
 
       - name: Build APK
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: flutter build apk --release --build-number=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: stoop_muzik-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ steps.proj.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
