@@ -12,6 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Giải nén code từ file zip
+        run: |
+          Z=$(ls *.zip | head -1)
+          echo "Dùng: $Z"
+          mkdir -p src
+          unzip -q "$Z" -d src
+          P=$(find src -name pubspec.yaml | head -1)
+          [ -z "$P" ] && { echo "::error::Không thấy pubspec.yaml trong zip"; exit 1; }
+          echo "DIR=$(dirname "$P")" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,27 +32,18 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Tìm thư mục project
-        id: proj
-        run: |
-          P=$(find . -name pubspec.yaml -not -path '*/.*' -not -path '*/node_modules/*' | head -1)
-          if [ -z "$P" ]; then
-            echo "::error::Không có pubspec.yaml trong repo. Hãy up lại toàn bộ code."
-            ls -R | head -50
-            exit 1
-          fi
-          echo "dir=$(dirname "$P")" >> "$GITHUB_OUTPUT"
-
       - name: pub get
-        working-directory: ${{ steps.proj.outputs.dir }}
+        working-directory: ${{ env.DIR }}
         run: flutter pub get
 
       - name: Build APK
-        working-directory: ${{ steps.proj.outputs.dir }}
-        run: flutter build apk --release --build-number=${{ github.run_number }}
+        working-directory: ${{ env.DIR }}
+        run: |
+          chmod +x android/gradlew || true
+          flutter build apk --release --build-number=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: stoop_muzik-apk
-          path: ${{ steps.proj.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ env.DIR }}/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
