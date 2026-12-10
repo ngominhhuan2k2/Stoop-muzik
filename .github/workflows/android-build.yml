@@ -23,12 +23,16 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: "3.50.2"
           cache: true
 
-      - name: Check Flutter & Pub dependencies
+      - name: Accept Android licenses & check setup
         run: |
-          flutter doctor -v
-          flutter pub get --verbose
+          yes | flutter doctor --android-licenses || true
+          flutter doctor
+
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
