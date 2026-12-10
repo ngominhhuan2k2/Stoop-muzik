@@ -25,8 +25,10 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Check Flutter & Pub dependencies
+        run: |
+          flutter doctor -v
+          flutter pub get --verbose
 
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
@@ -34,17 +36,8 @@ jobs:
       - name: Build APK (Release)
         run: flutter build apk --release
 
-      - name: Build App Bundle (Release)
-        run: flutter build appbundle --release
-
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: stoop-muzik-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Upload AAB artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: stoop-muzik-aab
-          path: build/app/outputs/bundle/release/app-release.aab
