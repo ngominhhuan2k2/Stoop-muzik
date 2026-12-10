@@ -39,6 +39,12 @@ jobs:
           S="${{ env.DIR }}/android/settings.gradle"
           sed -i 's/"com.android.application" version "[0-9.]*"/"com.android.application" version "9.1.1"/' "$S"
           grep "com.android.application" "$S"
+      - name: Sửa import cho Flutter mới
+        run: |
+          sed -i "s#package:flutter/painting.dart' show Color, Colors;#package:flutter/material.dart' show Color, Colors;#" "${{ env.DIR }}/lib/accent_color.dart"
+          sed -i "1i import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;" "${{ env.DIR }}/lib/main.dart"
+          head -3 "${{ env.DIR }}/lib/main.dart"
+          grep -n "flutter/material.dart" "${{ env.DIR }}/lib/accent_color.dart"
       - name: pub get
         working-directory: ${{ env.DIR }}
         run: flutter pub get
