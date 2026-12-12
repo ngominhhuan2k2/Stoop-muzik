@@ -1,26 +1,52 @@
-name: Build APK
+name: Build Android
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Kênh phân phối (website = APK tải từ web, store = Google Play)'
+        type: choice
+        options: [website, store]
+        default: website
+      split_per_abi:
+        description: 'Tách APK theo kiến trúc CPU (nhẹ hơn, nhưng nhiều file)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CHANNEL: ${{ github.event.inputs.channel || 'website' }}
+      SPLIT_ABI: ${{ github.event.inputs.split_per_abi || 'false' }}
+      # Khoá ký (tuỳ chọn) — xem GITHUB_BUILD.md
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      # Cấu hình nhúng vào app lúc build (tuỳ chọn)
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      ANDROID_CERT_SHA1: ${{ secrets.ANDROID_CERT_SHA1 }}
+      SOUNDCLOUD_CLIENT_ID: ${{ secrets.SOUNDCLOUD_CLIENT_ID }}
+      SOUNDCLOUD_CLIENT_SECRET: ${{ secrets.SOUNDCLOUD_CLIENT_SECRET }}
+      GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+      TRENDING_FEED_URL: ${{ vars.TRENDING_FEED_URL }}
+      APPLE_CHART_COUNTRY: ${{ vars.APPLE_CHART_COUNTRY }}
+
     steps:
       - uses: actions/checkout@v4
-
-      - name: Giải nén code từ file zip
-        run: |
-          Z=$(ls *.zip | head -1)
-          echo "Dùng: $Z"
-          mkdir -p src
-          unzip -q "$Z" -d src
-          P=$(find src -name pubspec.yaml | head -1)
-          [ -z "$P" ] && { echo "::error::Không thấy pubspec.yaml trong zip"; exit 1; }
-          echo "DIR=$(dirname "$P")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
@@ -31,32 +57,121 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Nâng Gradle lên 9.3.1
-        run: |
-          F="${{ env.DIR }}/android/gradle/wrapper/gradle-wrapper.properties"
-          sed -i 's/gradle-[0-9.]*-bin.zip/gradle-9.3.1-bin.zip/' "$F"
-          grep distributionUrl "$F"          
-          S="${{ env.DIR }}/android/settings.gradle"
-          sed -i 's/"com.android.application" version "[0-9.]*"/"com.android.application" version "9.1.1"/' "$S"
-          grep "com.android.application" "$S"
-      - name: Sửa import cho Flutter mới
-        run: |
-          sed -i "s#package:flutter/painting.dart' show Color, Colors;#package:flutter/material.dart' show Color, Colors;#" "${{ env.DIR }}/lib/accent_color.dart"
-          sed -i "1i import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;" "${{ env.DIR }}/lib/main.dart"
-          head -3 "${{ env.DIR }}/lib/main.dart"
-          grep -n "flutter/material.dart" "${{ env.DIR }}/lib/accent_color.dart"
-      - name: pub get
-        working-directory: ${{ env.DIR }}
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Chấp nhận license Android SDK
+        run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: flutter pub get
         run: flutter pub get
 
-      - name: Build APK
-        working-directory: ${{ env.DIR }}
+      - name: flutter analyze (không chặn build)
+        continue-on-error: true
         run: |
-          chmod +x android/gradlew || true
-          flutter build apk --release --build-number=${{ github.run_number }}
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log || true
+          # Đưa LỖI biên dịch lên trang Summary + mục Annotations của lần chạy (khỏi phải lục log).
+          {
+            echo '### Lỗi biên dịch (flutter analyze)'
+            echo '```'
+            grep -E '^\s*error •' analyze.log | head -60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\s*error •' analyze.log | head -30 | while IFS= read -r line; do
+            msg=$(echo "$line" | awk -F' • ' '{print $2}')
+            loc=$(echo "$line" | awk -F' • ' '{print $3}')
+            file=${loc%%:*}; rest=${loc#*:}; ln=${rest%%:*}
+            echo "::error file=$file,line=$ln::$msg"
+          done
 
-      - uses: actions/upload-artifact@v4
+      - name: Chuẩn bị khoá ký
+        id: signing
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+            {
+              echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+              echo "keyPassword=$ANDROID_KEY_PASSWORD"
+              echo "keyAlias=$ANDROID_KEY_ALIAS"
+              echo "storeFile=upload-keystore.jks"
+            } > android/key.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Đã nạp keystore phát hành."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chưa có secret ANDROID_KEYSTORE_BASE64 — bản build sẽ ký bằng khoá debug (cài thử được, Google Play sẽ KHÔNG nhận)."
+          fi
+
+      - name: Build
+        run: |
+          set -e
+          DEFS=()
+          add_def() { [ -n "${!1}" ] && DEFS+=("--dart-define=$1=${!1}") || true; }
+          for n in YOUTUBE_API_KEY ANDROID_CERT_SHA1 SOUNDCLOUD_CLIENT_ID SOUNDCLOUD_CLIENT_SECRET GOOGLE_WEB_CLIENT_ID TRENDING_FEED_URL APPLE_CHART_COUNTRY; do add_def "$n"; done
+
+          if [ "$CHANNEL" = "store" ]; then
+            DEFS+=(--dart-define=STOOP_ACTIVATION=false --dart-define=STOOP_BILLING=true --dart-define=STOOP_OAUTH=true)
+          fi
+
+          ARGS=(--release --build-number="${{ github.run_number }}")
+          APK_ARGS=("${ARGS[@]}")
+          [ "$SPLIT_ABI" = "true" ] && APK_ARGS+=(--split-per-abi)
+
+          flutter build apk "${APK_ARGS[@]}" "${DEFS[@]}" 2>&1 | tee build.log
+          if [ "$CHANNEL" = "store" ]; then
+            flutter build appbundle "${ARGS[@]}" "${DEFS[@]}"
+          fi
+
+      - name: Tóm tắt lỗi build (chỉ chạy khi build hỏng)
+        if: failure()
+        run: |
+          {
+            echo '### Lỗi khi build'
+            echo '```'
+            grep -E '(Error:|error:|Error \(|Could not|Execution failed)' build.log | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'lib/.*Error:' build.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+
+      - name: Gom file đầu ra
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+          mkdir -p dist
+          for f in build/app/outputs/flutter-apk/app-*release.apk; do
+            [ -e "$f" ] || continue
+            b=$(basename "$f" .apk)
+            cp "$f" "dist/stoop_muzik-${VER}-${CHANNEL}-${b#app-}.apk"
+          done
+          if [ -f build/app/outputs/bundle/release/app-release.aab ]; then
+            cp build/app/outputs/bundle/release/app-release.aab "dist/stoop_muzik-${VER}-${CHANNEL}.aab"
+          fi
+          ls -la dist
+
+      - name: Tải lên Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: stoop_muzik-apk
-          path: ${{ env.DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          name: stoop_muzik-${{ env.CHANNEL }}-${{ github.run_number }}
+          path: dist/*
           retention-days: 30
+          if-no-files-found: error
+
+      - name: Tạo GitHub Release (khi đẩy tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+
+      - name: Dọn khoá ký
+        if: always()
+        run: rm -f android/app/upload-keystore.jks android/key.properties
