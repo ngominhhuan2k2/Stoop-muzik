@@ -151,7 +151,7 @@ jobs:
       - name: Build
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          set -e
+          set -eo pipefail # pipefail: để lệnh `| tee` không che mất lỗi build
           DEFS=()
           add_def() { [ -n "${!1}" ] && DEFS+=("--dart-define=$1=${!1}") || true; }
           for n in YOUTUBE_API_KEY ANDROID_CERT_SHA1 SOUNDCLOUD_CLIENT_ID SOUNDCLOUD_CLIENT_SECRET GOOGLE_WEB_CLIENT_ID TRENDING_FEED_URL APPLE_CHART_COUNTRY; do add_def "$n"; done
