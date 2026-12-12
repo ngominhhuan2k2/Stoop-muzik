@@ -47,15 +47,35 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # cần lịch sử để biết file zip nào mới nhất
 
-      # Tự tìm thư mục chứa pubspec.yaml (phòng khi upload lên GitHub bị lồng thêm 1 thư mục).
+      # Tìm thư mục chứa pubspec.yaml. Nếu repo chỉ có file .zip (upload nguyên zip lên GitHub, không giải nén)
+      # thì tự giải nén file zip MỚI NHẤT vào thư mục _src rồi build từ đó.
       - name: Tìm thư mục dự án
         run: |
-          P=$(find . -maxdepth 3 -name pubspec.yaml -not -path '*/.*' -not -path '*/build/*' | head -1)
+          P=$(find . -maxdepth 3 -name pubspec.yaml -not -path '*/.*' -not -path '*/build/*' -not -path './_src/*' | head -1)
           if [ -z "$P" ]; then
-            echo "::error::Không thấy pubspec.yaml trong repo. Cấu trúc hiện có (2 cấp):"
-            find . -maxdepth 2 -not -path './.git/*' | head -60
-            exit 1
+            best=""; bestt=0
+            while IFS= read -r z; do
+              t=$(git log -1 --format=%ct -- "$z" 2>/dev/null || true)
+              [ -z "$t" ] && t=0
+              if [ "$t" -ge "$bestt" ]; then best="$z"; bestt=$t; fi
+            done < <(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | sort -V)
+            if [ -z "$best" ]; then
+              echo "::error::Không thấy pubspec.yaml và cũng không có file .zip nào trong repo. Cấu trúc hiện có (2 cấp):"
+              find . -maxdepth 2 -not -path './.git/*' | head -60
+              exit 1
+            fi
+            echo "Giải nén: $best"
+            mkdir -p _src
+            unzip -q -o "$best" -d _src
+            P=$(find _src -maxdepth 3 -name pubspec.yaml | head -1)
+            if [ -z "$P" ]; then
+              echo "::error::File zip '$best' không chứa pubspec.yaml. Nội dung zip (2 cấp):"
+              find _src -maxdepth 2 | head -40
+              exit 1
+            fi
           fi
           D=$(dirname "$P")
           echo "PROJECT_DIR=$D" >> "$GITHUB_ENV"
