@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      CHANNEL: ${{ github.event.inputs.channel || 'website' }}
+      STOOP_CHANNEL: ${{ github.event.inputs.channel || 'website' }}
       SPLIT_ABI: ${{ github.event.inputs.split_per_abi || 'false' }}
       # Khoá ký (tuỳ chọn) — xem GITHUB_BUILD.md
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -119,7 +119,7 @@ jobs:
           add_def() { [ -n "${!1}" ] && DEFS+=("--dart-define=$1=${!1}") || true; }
           for n in YOUTUBE_API_KEY ANDROID_CERT_SHA1 SOUNDCLOUD_CLIENT_ID SOUNDCLOUD_CLIENT_SECRET GOOGLE_WEB_CLIENT_ID TRENDING_FEED_URL APPLE_CHART_COUNTRY; do add_def "$n"; done
 
-          if [ "$CHANNEL" = "store" ]; then
+          if [ "$STOOP_CHANNEL" = "store" ]; then
             DEFS+=(--dart-define=STOOP_ACTIVATION=false --dart-define=STOOP_BILLING=true --dart-define=STOOP_OAUTH=true)
           fi
 
@@ -128,7 +128,7 @@ jobs:
           [ "$SPLIT_ABI" = "true" ] && APK_ARGS+=(--split-per-abi)
 
           flutter build apk "${APK_ARGS[@]}" "${DEFS[@]}" 2>&1 | tee build.log
-          if [ "$CHANNEL" = "store" ]; then
+          if [ "$STOOP_CHANNEL" = "store" ]; then
             flutter build appbundle "${ARGS[@]}" "${DEFS[@]}"
           fi
 
@@ -150,17 +150,17 @@ jobs:
           for f in build/app/outputs/flutter-apk/app-*release.apk; do
             [ -e "$f" ] || continue
             b=$(basename "$f" .apk)
-            cp "$f" "dist/stoop_muzik-${VER}-${CHANNEL}-${b#app-}.apk"
+            cp "$f" "dist/stoop_muzik-${VER}-${STOOP_CHANNEL}-${b#app-}.apk"
           done
           if [ -f build/app/outputs/bundle/release/app-release.aab ]; then
-            cp build/app/outputs/bundle/release/app-release.aab "dist/stoop_muzik-${VER}-${CHANNEL}.aab"
+            cp build/app/outputs/bundle/release/app-release.aab "dist/stoop_muzik-${VER}-${STOOP_CHANNEL}.aab"
           fi
           ls -la dist
 
       - name: Tải lên Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: stoop_muzik-${{ env.CHANNEL }}-${{ github.run_number }}
+          name: stoop_muzik-${{ env.STOOP_CHANNEL }}-${{ github.run_number }}
           path: dist/*
           retention-days: 30
           if-no-files-found: error
